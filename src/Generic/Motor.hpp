@@ -23,6 +23,10 @@ public:
         float deceleration = 0.0;
     };
 
+    uint32_t revolutionsToStepCount(float revolutions) const {
+        return static_cast<uint32_t>(std::llround(revolutionsToSteps(fabs(revolutions))));
+    };
+
     bool run(const MotorTask& task);
     void run(float targetVelocity, float acceleration, float deceleration);
     void run(float revolutions, float targetVelocity, float acceleration, float deceleration);

@@ -101,8 +101,9 @@ bool Homing::backoffFromEndstop(Axis& axis, Axis::EndstopPosition endstopPos, fl
 
     Direction direction = reverseDirection(searchDirectionFor(endstopPos));
     float signedVelocity = fabs(velocity) * sign(direction);
-    LOG_INFO("Backing off from endstop %s with velocity %.2f, distance: %.2f", (endstopPos == Axis::EndstopPosition::Min ? "MIN" : "MAX"), signedVelocity, distance);
-    axis.run(distance, signedVelocity, acceleration, deceleration);
+    float unsignedDistance = fabs(distance);
+    LOG_INFO("Backing off from endstop %s with velocity %.2f, distance: %.2f", (endstopPos == Axis::EndstopPosition::Min ? "MIN" : "MAX"), signedVelocity, unsignedDistance);
+    axis.run(unsignedDistance, signedVelocity, acceleration, deceleration);
     axis.waitForState(Stepper::State::Stopped);
 
     if (targetEndstop->isTriggered()) {

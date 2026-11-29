@@ -878,6 +878,145 @@ void testDeferredInitAndOptionalEnablePin() {
     printTestResult("Shared Generic::Pin* enablePin toggles both drivers", sharedEnOn && sharedEnOff);
 }
 
+void testZeroMovesAndVelocityMode() {
+    std::cout << "\n=== Testing Zero/Sub-Step Moves & Velocity Mode ===" << std::endl;
+
+    // 1. LinearAxis: 200 steps/rev, 1 microstep, 8 mm/rev => 0.04 mm/step (25 steps/mm)
+    {
+        Stepper::Mock::Pin pinEn(0), pinStep(1), pinDir(2);
+        Stepper::Mock::Driver driver(pinEn, pinStep, pinDir, 1);
+        Stepper::Mock::Generator generator(driver);
+        generator.init();
+        driver.enable();
+        Stepper::Generic::Motor motor(generator, 200, 1.0f);
+        Stepper::Generic::LinearAxis axis(motor, 8.0f);
+        axis.setLimits(-100.0f, 100.0f);
+        axis.setPositionMm(10.0f);
+
+        // Unhomed absolute zero move still rejected
+        Stepper::Generic::LinearAxis::LinearAxisTask absZero;
+        absZero.moveRelative = false;
+        absZero.position = 10.0f;
+        absZero.velocity = 10.0f;
+        absZero.acceleration = 20.0f;
+        absZero.deceleration = 20.0f;
+        printTestResult("LinearAxis unhomed absolute 0-distance rejected", !axis.run(absZero) && !driver.isRunning());
+
+        axis.setHomed(true);
+
+        // 4-arg relative 0 mm does NOT start driver
+        axis.run(0.0f, 10.0f, 20.0f, 20.0f);
+        printTestResult("LinearAxis 4-arg relative 0 mm does not start driver", !driver.isRunning());
+
+        // Sub-step relative (0.005 mm < 0.5 step = 0.02 mm)
+        Stepper::Generic::LinearAxis::LinearAxisTask subStepRel = absZero;
+        subStepRel.moveRelative = true;
+        subStepRel.position = 0.005f;
+        printTestResult("LinearAxis sub-step relative move does not start driver", axis.run(subStepRel) && !driver.isRunning());
+
+        // Absolute at current position & sub-step absolute
+        printTestResult("LinearAxis absolute move to current pos does not start driver", axis.run(absZero) && !driver.isRunning());
+        absZero.position = 10.005f;
+        printTestResult("LinearAxis sub-step absolute move does not start driver", axis.run(absZero) && !driver.isRunning());
+
+        // Relative Task with position == 0 implies velocity mode, as does 3-arg run()
+        Stepper::Generic::LinearAxis::LinearAxisTask velTask = absZero;
+        velTask.moveRelative = true;
+        velTask.position = 0.0f;
+        bool taskVelOk = axis.run(velTask) && driver.isRunning() && generator.getState().stepsTotal == 0;
+        axis.stop();
+        printTestResult("LinearAxis relative position=0 task implies velocity mode", taskVelOk);
+
+        axis.run(10.0f, 20.0f, 20.0f);
+        bool velPosOk = driver.isRunning() && generator.getState().stepsTotal == 0 &&
+                        generator.getState().targetDirection == Stepper::Direction::Forward;
+        axis.stop();
+        axis.run(-10.0f, 20.0f, 20.0f);
+        bool velNegOk = driver.isRunning() && generator.getState().stepsTotal == 0 &&
+                        generator.getState().targetDirection == Stepper::Direction::Backward;
+        axis.stop();
+        printTestResult("LinearAxis 3-arg velocity mode runs in both directions", velPosOk && velNegOk);
+
+        // Latched emergency stop blocks even 0-distance moves
+        axis.emergencyStop(false);
+        printTestResult("LinearAxis E-stop latch blocks sub-step move", !axis.run(subStepRel));
+    }
+
+    // 2. RotaryAxis: 200 steps/rev, 1 microstep, 360 deg/rev => 1.8 deg/step
+    {
+        Stepper::Mock::Pin pinEn(0), pinStep(1), pinDir(2);
+        Stepper::Mock::Driver driver(pinEn, pinStep, pinDir, 1);
+        Stepper::Mock::Generator generator(driver);
+        generator.init();
+        driver.enable();
+        Stepper::Generic::Motor motor(generator, 200, 1.0f);
+        Stepper::Generic::RotaryAxis axis(motor, 360.0f, false);
+        axis.setLimits(-180.0f, 180.0f);
+        axis.setPosition(45.0f);
+
+        Stepper::Generic::RotaryAxis::RotaryAxisTask absZero;
+        absZero.moveRelative = false;
+        absZero.angle = 45.0f;
+        absZero.velocity = 90.0f;
+        absZero.acceleration = 180.0f;
+        absZero.deceleration = 180.0f;
+        printTestResult("RotaryAxis unhomed absolute 0-deg rejected", !axis.run(absZero) && !driver.isRunning());
+
+        axis.setHomed(true);
+
+        axis.run(0.0f, 90.0f, 180.0f, 180.0f);
+        printTestResult("RotaryAxis 4-arg relative 0 deg does not start driver", !driver.isRunning());
+
+        Stepper::Generic::RotaryAxis::RotaryAxisTask subStepRel = absZero;
+        subStepRel.moveRelative = true;
+        subStepRel.angle = 0.1f; // < 0.5 step (0.9 deg)
+        printTestResult("RotaryAxis sub-step relative move does not start driver", axis.run(subStepRel) && !driver.isRunning());
+
+        printTestResult("RotaryAxis absolute move to current angle does not start driver", axis.run(absZero) && !driver.isRunning());
+        absZero.angle = 45.1f;
+        printTestResult("RotaryAxis sub-step absolute move does not start driver", axis.run(absZero) && !driver.isRunning());
+
+        Stepper::Generic::RotaryAxis::RotaryAxisTask velTask = absZero;
+        velTask.moveRelative = true;
+        velTask.angle = 0.0f;
+        bool taskVelOk = axis.run(velTask) && driver.isRunning() && generator.getState().stepsTotal == 0;
+        axis.stop();
+        printTestResult("RotaryAxis relative angle=0 task implies velocity mode", taskVelOk);
+
+        axis.run(90.0f, 180.0f, 180.0f);
+        bool velPosOk = driver.isRunning() && generator.getState().stepsTotal == 0 &&
+                        generator.getState().targetDirection == Stepper::Direction::Counterclockwise;
+        axis.stop();
+        axis.run(-90.0f, 180.0f, 180.0f);
+        bool velNegOk = driver.isRunning() && generator.getState().stepsTotal == 0 &&
+                        generator.getState().targetDirection == Stepper::Direction::Clockwise;
+        axis.stop();
+        printTestResult("RotaryAxis 3-arg velocity mode runs in both directions", velPosOk && velNegOk);
+
+        // Motor standalone: 4-arg 0 rev ignored, sub-step ignored, rev=0 task & 3-arg => velocity mode
+        motor.run(0.0f, 2.0f, 4.0f, 4.0f);
+        printTestResult("Motor 4-arg 0-rev does not start driver", !driver.isRunning());
+
+        Stepper::Generic::Motor::MotorTask motorSubStep;
+        motorSubStep.revolutions = 0.001f; // < 0.5 step
+        motorSubStep.velocity = 2.0f;
+        motorSubStep.acceleration = 4.0f;
+        motorSubStep.deceleration = 4.0f;
+        printTestResult("Motor sub-step task does not start driver", motor.run(motorSubStep) && !driver.isRunning());
+
+        Stepper::Generic::Motor::MotorTask motorVelTask = motorSubStep;
+        motorVelTask.revolutions = 0.0f;
+        bool motorTaskVelOk = motor.run(motorVelTask) && driver.isRunning() && generator.getState().stepsTotal == 0;
+        motor.stop();
+        printTestResult("Motor rev=0 task implies velocity mode", motorTaskVelOk);
+
+        motor.run(2.0f, 4.0f, 4.0f);
+        bool motorVelOk = driver.isRunning() && generator.getState().stepsTotal == 0;
+        motor.stop();
+        printTestResult("Motor 3-arg velocity mode starts driver", motorVelOk);
+    }
+}
+
 int main() {
     std::cout << "==========================================" << std::endl;
     std::cout << "   ESP32 Modular Stepper Pure C++ Sandbox " << std::endl;
@@ -894,6 +1033,7 @@ int main() {
     testStoppingModes();
     testStopController();
     testDeferredInitAndOptionalEnablePin();
+    testZeroMovesAndVelocityMode();
 
     std::cout << "\n------------------------------------------" << std::endl;
     std::cout << "Passed: " << g_passedTests << " | Failed: " << g_failedTests << std::endl;

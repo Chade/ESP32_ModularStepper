@@ -13,49 +13,65 @@ LinearAxis::LinearAxis(Generic::Motor& motor, float distanceMmPerRevolution)
 }
 
 bool LinearAxis::run(const LinearAxisTask& task) {
+    if (isEmergencyStopped()) {
+        LOG_ERROR("Cannot run LinearAxis: emergency stop is latched");
+        return false;
+    }
+
     if (!task.moveRelative && !isHomed_) {
         LOG_WARN("Cannot move to absolute position because axis is not homed");
         return false;
     }
 
+    if (task.moveRelative && task.position == 0.0f) {
+        // Relative position == 0 implies constant velocity mode
+        if (task.velocity != 0.0f && !isDirectionAllowed(getDirection(task.velocity))) {
+            return false;
+        }
+
+        Generic::Motor::MotorTask motorTask;
+        motorTask.revolutions = 0.0f;
+        motorTask.velocity = mmToRevolutions(task.velocity);
+        motorTask.acceleration = mmToRevolutions(fabs(task.acceleration));
+        motorTask.deceleration = mmToRevolutions(fabs(task.deceleration));
+        return motor_.run(motorTask);
+    }
+
     float distance = 0.0f;
-    float velocity = task.velocity;
+    float velocity = fabs(task.velocity);
     float currentPos = getPosition();
     float targetPos = currentPos;
 
     if (task.moveRelative) {
-        if (task.position == 0.0f) {
-            return true;
-        }
         distance = task.position * static_cast<float>(sign(task.velocity));
-        velocity = fabs(task.velocity);
         targetPos = currentPos + distance;
     }
     else {
-        if (task.position == currentPos) {
-            return true;
-        }
         targetPos = task.position;
         distance = targetPos - currentPos;
-        velocity = fabs(task.velocity);
+    }
+
+    if (distance == 0.0f || motor_.revolutionsToStepCount(mmToRevolutions(distance)) == 0) {
+        LOG_DEBUG("LinearAxis move resolves to 0 steps; nothing to do");
+        return true;
     }
 
     if (!isDirectionAllowed(getDirection(distance, velocity))) {
         return false;
     }
 
-    if (distance != 0.0f && !isHoming_ && isHomed_) {
+    if (!isHoming_ && isHomed_) {
         if (targetPos < minLimit_) {
             LOG_WARN("Target position %.2f mm is below minimum limit %.2f mm", targetPos, minLimit_);
             distance = std::min(0.0f, minLimit_ - currentPos);
-            if (distance == 0.0f) {
+            if (distance == 0.0f || motor_.revolutionsToStepCount(mmToRevolutions(distance)) == 0) {
                 return false;
             }
         }
         else if (targetPos > maxLimit_) {
             LOG_WARN("Target position %.2f mm is above maximum limit %.2f mm", targetPos, maxLimit_);
             distance = std::max(0.0f, maxLimit_ - currentPos);
-            if (distance == 0.0f) {
+            if (distance == 0.0f || motor_.revolutionsToStepCount(mmToRevolutions(distance)) == 0) {
                 return false;
             }
         }
@@ -75,15 +91,22 @@ void LinearAxis::run(float targetVelocity, float acceleration, float deceleratio
     task.velocity = targetVelocity;
     task.acceleration = acceleration;
     task.deceleration = deceleration;
+    task.moveRelative = true;
     run(task);
 }
 
 void LinearAxis::run(float distance_mm, float targetVelocity, float acceleration, float deceleration) {
+    if (distance_mm == 0.0f) {
+        LOG_DEBUG("LinearAxis relative 0 mm move; nothing to do");
+        return;
+    }
+
     LinearAxisTask task;
     task.position = distance_mm;
     task.velocity = targetVelocity;
     task.acceleration = acceleration;
     task.deceleration = deceleration;
+    task.moveRelative = true;
     run(task);
 }
 
