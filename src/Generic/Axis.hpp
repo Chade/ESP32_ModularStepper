@@ -167,7 +167,7 @@ protected:
     Generic::Endstop* endstopMin_ {nullptr};
     Generic::Endstop* endstopMax_ {nullptr};
 
-    float minLimit_ {std::numeric_limits<float>::min()};
+    float minLimit_ {std::numeric_limits<float>::lowest()};
     float maxLimit_ {std::numeric_limits<float>::max()};
 
     bool isHomed_ {false};
