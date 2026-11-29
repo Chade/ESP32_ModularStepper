@@ -27,7 +27,7 @@ bool Homing::homeToEndstop(Axis& axis, Axis::EndstopPosition endstopPos, const C
 
     // Step 0: Backoff from endstop, if endstop is already triggered
     state_ = State::BackingOff;
-    if (!backoffFromEndstop(axis, endstopPos, config.slowVelocity, config.acceleration, config.deceleration, config.backoffDistance)) {
+    if (!backoffFromEndstop(axis, endstopPos, config.slowVelocity, config.acceleration, config.deceleration, config.retractDistance)) {
         return false;
     }
 
@@ -83,11 +83,6 @@ bool Homing::approachEndstop(Axis& axis, Axis::EndstopPosition endstopPos, float
 }
 
 bool Homing::backoffFromEndstop(Axis& axis, Axis::EndstopPosition endstopPos, float velocity, float acceleration, float deceleration, float distance) {
-    if (distance == 0.0f) {
-        LOG_ERROR("Backoff distance must not be zero!");
-        return false;
-    }
-
     Generic::Endstop* targetEndstop = axis.getEndstop(endstopPos);
 
     if (targetEndstop == nullptr) {
