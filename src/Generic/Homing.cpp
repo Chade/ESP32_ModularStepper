@@ -164,50 +164,46 @@ bool Homing::home(Axis& axis, const Config& config) {
         axis.setLimits(minPos, maxPos);
 
         // 3. Final back-off off the second switch
-        if (!backoffFromEndstop(axis, secondEndstop, config.fastVelocity, config.acceleration, config.deceleration, config.backoffDistance)) {
+        if (config.backoffDistance > 0.0f && !backoffFromEndstop(axis, secondEndstop, config.fastVelocity, config.acceleration, config.deceleration, config.backoffDistance)) {
             state_ = State::Failed;
             axis.setHoming(false);
             return false;
         }
-
-        finalizeAxisState(axis);
-        LOG_INFO("Dual-endstop homing successful. Position: %.2f, Limits: [%.2f, %.2f]",
-                axis.getPosition(), axis.getMinLimit(), axis.getMaxLimit());
-        return true;
     }
-
-    // Single-endstop strategy (Strategy::Min or Strategy::Max)
-    const Axis::EndstopPosition targetEndstop = (config.strategy == Strategy::Min)
-                                                ? Axis::EndstopPosition::Min
-                                                : Axis::EndstopPosition::Max;
-    if (!axis.hasEndstop(targetEndstop)) {
-        LOG_WARN("Cannot perform homing: Endstop %s must be configured!",
+    else {
+        // Single-endstop strategy (Strategy::Min or Strategy::Max)
+        const Axis::EndstopPosition targetEndstop = (config.strategy == Strategy::Min)
+                                                    ? Axis::EndstopPosition::Min
+                                                    : Axis::EndstopPosition::Max;
+        if (!axis.hasEndstop(targetEndstop)) {
+            LOG_WARN("Cannot perform homing: Endstop %s must be configured!",
+                    (targetEndstop == Axis::EndstopPosition::Min) ? "Min" : "Max");
+            state_ = State::Failed;
+            return false;
+        }
+    
+        axis.setHomed(false);
+        axis.setHoming(true);
+    
+        LOG_INFO("Single-endstop homing: Homing to %s endstop...", 
                 (targetEndstop == Axis::EndstopPosition::Min) ? "Min" : "Max");
-        state_ = State::Failed;
-        return false;
-    }
-
-    axis.setHomed(false);
-    axis.setHoming(true);
-
-    LOG_INFO("Single-endstop homing: Homing to %s endstop...", 
-            (targetEndstop == Axis::EndstopPosition::Min) ? "Min" : "Max");
-    if (!homeToEndstop(axis, targetEndstop, config)) {
-        state_ = State::Failed;
-        axis.setHoming(false);
-        return false;
-    }
-    axis.setPosition(config.homePosition);
-
-    if (!backoffFromEndstop(axis, targetEndstop, config.fastVelocity, config.acceleration, config.deceleration, config.backoffDistance)) {
-        state_ = State::Failed;
-        axis.setHoming(false);
-        return false;
+        if (!homeToEndstop(axis, targetEndstop, config)) {
+            state_ = State::Failed;
+            axis.setHoming(false);
+            return false;
+        }
+        axis.setPosition(config.homePosition);
+    
+        if (config.backoffDistance > 0.0f && !backoffFromEndstop(axis, targetEndstop, config.fastVelocity, config.acceleration, config.deceleration, config.backoffDistance)) {
+            state_ = State::Failed;
+            axis.setHoming(false);
+            return false;
+        }
     }
 
     finalizeAxisState(axis);
-    LOG_INFO("Single-endstop homing successful. Position: %.2f (home ref: %.2f)",
-            axis.getPosition(), config.homePosition);
+    LOG_INFO("Homing successful. Position: %.2f, Limits: [%.2f, %.2f]",
+            axis.getPosition(), axis.getMinLimit(), axis.getMaxLimit());
     return true;
 }
 
