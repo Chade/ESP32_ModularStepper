@@ -25,9 +25,8 @@ bool Homing::homeToEndstop(Axis& axis, Axis::EndstopPosition endstopPos, const C
         return false;
     }
 
-    // Step 0: Backoff from endstop, if endstop is already triggered
-    state_ = State::BackingOff;
-    if (!backoffFromEndstop(axis, endstopPos, config.slowVelocity, config.acceleration, config.deceleration, config.retractDistance)) {
+    if (config.retractDistance == 0.0f || config.slowVelocity == 0.0f) {
+        LOG_ERROR("Cannot home to endstop %s: retractDistance and/or slowVelocity must not be zero!", (endstopPos == Axis::EndstopPosition::Min ? "MIN" : "MAX"));
         return false;
     }
 
@@ -60,15 +59,21 @@ bool Homing::approachEndstop(Axis& axis, Axis::EndstopPosition endstopPos, float
         return false;
     }
     
+    if (velocity == 0.0f) {
+        LOG_ERROR("Cannot approach endstop %s: Velocity is zero!", (endstopPos == Axis::EndstopPosition::Min ? "MIN" : "MAX"));
+        return false;
+    }
+
     if (targetEndstop->isTriggered()) {
         return true;
     }
 
     Direction direction = searchDirectionFor(endstopPos);
     float signedVelocity = fabs(velocity) * sign(direction);
+    float unsignedDistance = fabs(distance);
     if (distance > 0.0f) {
         LOG_INFO("Approaching endstop %s with velocity %.2f, cutoff distance: %.2f", (endstopPos == Axis::EndstopPosition::Min ? "MIN" : "MAX"), signedVelocity, distance);
-        axis.run(distance, signedVelocity, acceleration, deceleration);
+        axis.run(unsignedDistance, signedVelocity, acceleration, deceleration);
     } else {
         LOG_INFO("Approaching endstop %s with velocity %.2f", (endstopPos == Axis::EndstopPosition::Min ? "MIN" : "MAX"), signedVelocity);
         axis.run(signedVelocity, acceleration, deceleration);
@@ -87,6 +92,11 @@ bool Homing::backoffFromEndstop(Axis& axis, Axis::EndstopPosition endstopPos, fl
 
     if (targetEndstop == nullptr) {
         LOG_ERROR("No endstop at position %s!", (endstopPos == Axis::EndstopPosition::Min ? "MIN" : "MAX"));
+        return false;
+    }
+
+    if (velocity == 0.0f) {
+        LOG_ERROR("Cannot backoff from endstop %s: Velocity is zero!", (endstopPos == Axis::EndstopPosition::Min ? "MIN" : "MAX"));
         return false;
     }
 
