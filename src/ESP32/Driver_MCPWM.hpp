@@ -54,6 +54,7 @@ namespace MCPWM {
         const uint32_t timerBaseResolution_ = 250'000;
         const uint8_t timerScaleShift_;
         const uint32_t timerResolutionHz_;
+        const int stepLevelDisabled_;
         
         int requestedGroupId_ {-1};
         int activeGroupId_ {-1};

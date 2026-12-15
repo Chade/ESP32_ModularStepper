@@ -7,15 +7,15 @@ namespace Stepper {
 namespace ESP32 {
 
 Switch::Switch(Generic::Pin& pin)
-        : Generic::Switch(pin) {
+        : Generic::Switch(pin),
+          gpioNum_(static_cast<gpio_num_t>(pin.getPin())) {
 }
 
 Switch::~Switch() {
     if (initialized_) {
         enabled_ = false;
-        gpio_num_t gpioNum = static_cast<gpio_num_t>(pin_.getPin());
-        gpio_intr_disable(gpioNum);
-        gpio_isr_handler_remove(gpioNum);
+        gpio_intr_disable(gpioNum_);
+        gpio_isr_handler_remove(gpioNum_);
 
         if (taskHandle_ != nullptr) {
             TaskHandle_t handle = taskHandle_;
@@ -82,15 +82,14 @@ bool Switch::init() {
         isrServiceInstalled = true;
     }
 
-    gpio_num_t gpioNum = static_cast<gpio_num_t>(pin_.getPin());
-    esp_err_t err = gpio_set_intr_type(gpioNum, GPIO_INTR_ANYEDGE);
+    esp_err_t err = gpio_set_intr_type(gpioNum_, GPIO_INTR_ANYEDGE);
     if (err != ESP_OK) {
         LOG_ERROR("Switch: gpio_set_intr_type failed for GPIO %u (%d)", pin_.getPin(), static_cast<int>(err));
         cleanupResources();
         return false;
     }
 
-    err = gpio_isr_handler_add(gpioNum, Switch::isrHandler, this);
+    err = gpio_isr_handler_add(gpioNum_, Switch::isrHandler, this);
     if (err != ESP_OK) {
         LOG_ERROR("Switch: gpio_isr_handler_add failed for GPIO %u (%d)", pin_.getPin(), static_cast<int>(err));
         cleanupResources();
@@ -98,10 +97,10 @@ bool Switch::init() {
     }
 
     // Default to disabled until enableInterrupt() is called
-    err = gpio_intr_disable(gpioNum);
+    err = gpio_intr_disable(gpioNum_);
     if (err != ESP_OK) {
         LOG_ERROR("Switch: gpio_intr_disable failed for GPIO %u (%d)", pin_.getPin(), static_cast<int>(err));
-        gpio_isr_handler_remove(gpioNum);
+        gpio_isr_handler_remove(gpioNum_);
         cleanupResources();
         return false;
     }
@@ -116,7 +115,7 @@ void Switch::enableInterrupt() {
         return;
     }
     if (!enabled_) {
-        esp_err_t err = gpio_intr_enable(static_cast<gpio_num_t>(pin_.getPin()));
+        esp_err_t err = gpio_intr_enable(gpioNum_);
         if (err == ESP_OK) {
             enabled_ = true;
         } else {
@@ -127,7 +126,7 @@ void Switch::enableInterrupt() {
 
 void Switch::disableInterrupt() {
     if (initialized_ && enabled_) {
-        gpio_intr_disable(static_cast<gpio_num_t>(pin_.getPin()));
+        gpio_intr_disable(gpioNum_);
         enabled_ = false;
     }
 }
@@ -138,7 +137,7 @@ void IRAM_ATTR Switch::isrHandler(void* args) {
         return;
     }
 
-    int level = gpio_get_level(static_cast<gpio_num_t>(self->pin_.getPin()));
+    int level = gpio_get_level(self->gpioNum_);
     Edge edge = (level != 0) ? Edge::Rising : Edge::Falling;
 
     BaseType_t xHigherPriorityTaskWoken = pdFALSE;
@@ -161,7 +160,7 @@ void Switch::task(void* args) {
                 while (xQueueReceive(self->eventQueue_, &edge, debounceTicks) == pdTRUE) {
                     // Drain bouncing edges until the signal settles
                 }
-                int settledLevel = gpio_get_level(static_cast<gpio_num_t>(self->pin_.getPin()));
+                int settledLevel = gpio_get_level(self->gpioNum_);
                 edge = (settledLevel != 0) ? Edge::Rising : Edge::Falling;
             }
             self->triggerCallback(edge);

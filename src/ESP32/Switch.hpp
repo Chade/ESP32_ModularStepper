@@ -1,6 +1,7 @@
 #ifndef STEPPER_SWITCH_ESP32_HPP
 #define STEPPER_SWITCH_ESP32_HPP
 
+#include <driver/gpio.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/queue.h>
 #include <freertos/task.h>
@@ -26,6 +27,7 @@ protected:
     static void IRAM_ATTR isrHandler(void* args);
     static void task(void* args);
 
+    gpio_num_t gpioNum_;
     bool initialized_ {false};
     volatile bool enabled_ {false};
 

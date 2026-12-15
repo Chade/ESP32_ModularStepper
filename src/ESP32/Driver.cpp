@@ -62,13 +62,17 @@ namespace ESP32 {
             if (notification.data.doDirectionChange) {
                 if (notification.data.directionCW) {
                     self->setDirection(Direction::Clockwise);
+                    uint32_t delay_us = static_cast<uint32_t>(self->directionDelay_us_ + 0.999f);
+                    esp_rom_delay_us(delay_us); // busy wait, as this should not happen frequently, it should be ok
                 }
                 else if (notification.data.directionCCW) {
                     self->setDirection(Direction::Counterclockwise);
+                    uint32_t delay_us = static_cast<uint32_t>(self->directionDelay_us_ + 0.999f);
+                    esp_rom_delay_us(delay_us); // busy wait, as this should not happen frequently, it should be ok
                 }
-
-                uint32_t delay_us = static_cast<uint32_t>(self->directionDelay_us_ + 0.999f);
-                esp_rom_delay_us(delay_us); // busy wait, as this should not happen frequently, it should be ok
+                else {
+                    self->disable();
+                }
             }
 
             // Check if step batch is ready
@@ -161,7 +165,7 @@ namespace ESP32 {
     }
 
     bool Driver::setDirectionQueued(Direction direction) {
-        Notification notification;
+        Notification notification {};
         notification.data.doDirectionChange = 1;
 
         if (direction == Direction::Clockwise) {
@@ -186,7 +190,7 @@ namespace ESP32 {
     }
 
     bool IRAM_ATTR Driver::setDirectionQueuedFromISR(Direction direction, BaseType_t* pxHigherPriorityTaskWoken) {
-        Notification notification;
+        Notification notification {};
         notification.data.doDirectionChange = 1;
 
         if (direction == Direction::Clockwise) {
@@ -194,10 +198,6 @@ namespace ESP32 {
         }
         else if (direction == Direction::Counterclockwise) {
             notification.data.directionCCW = 1;
-        }
-        else {
-            disable();
-            return true;
         }
 
         portENTER_CRITICAL_ISR(&stepCountMux_);

@@ -26,6 +26,7 @@ namespace MCPWM {
             : Stepper::ESP32::Driver(enablePin, stepPin, directionPin, microsteps),
                 timerScaleShift_((microsteps != 0) ? 32 - __builtin_clz(microsteps) : 0),
                 timerResolutionHz_(timerBaseResolution_ << timerScaleShift_),
+                stepLevelDisabled_(stepPin.getLevelDisabled() ? 1 : 0),
                 requestedGroupId_(groupId) {
 
         // Calc the min pulse period based on the timer resolution
@@ -101,7 +102,7 @@ namespace MCPWM {
 
     bool IRAM_ATTR Driver::stepTimerCallbackOnStop(mcpwm_timer_handle_t timer, const mcpwm_timer_event_data_t* edata, void* user_ctx) {
         Driver* self = static_cast<Driver*>(user_ctx);
-        mcpwm_generator_set_force_level(self->generatorHandle_, self->pinStep_.getLevelDisabled(), false);
+        mcpwm_generator_set_force_level(self->generatorHandle_, self->stepLevelDisabled_, false);
         self->mcpwmTimerRunning_ = false;
         return false;
     }

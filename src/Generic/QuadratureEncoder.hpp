@@ -58,9 +58,15 @@ public:
         }
 
         const int32_t step = static_cast<int32_t>(stepsPerDetent_);
-        const int32_t clicks = accum_ / step;
-        accum_ -= clicks * step;
-        return clicks;
+        if (accum_ >= step) {
+            accum_ -= step;
+            return 1;
+        }
+        if (accum_ <= -step) {
+            accum_ += step;
+            return -1;
+        }
+        return 0;
     }
 
 private:
