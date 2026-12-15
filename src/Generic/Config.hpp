@@ -45,10 +45,13 @@ struct MotorConfig {
     float fastStopDeceleration {0.0f}; // rev/s^2 (0 = fall back to active task deceleration)
 };
 
-struct EndstopConfig {
+struct SwitchConfig {
     bool enabled {false};
     PinConfig pin {0, true, Pin::IoMode::Input, Pin::PullMode::PullUp};
     uint32_t debounceUs {25000};
+};
+
+struct EndstopConfig : public SwitchConfig {
     bool limitProtection {true};
 };
 

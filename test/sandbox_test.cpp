@@ -14,6 +14,7 @@
 #include "Generic/Motor.hpp"
 #include "Generic/StopController.hpp"
 #include "StepperDriver_Mock.hpp"
+#include "StepperSwitch_Mock.hpp"
 #include "StepperEndstop_Mock.hpp"
 #include "StepperGenerator_Mock.hpp"
 
@@ -189,6 +190,94 @@ void testStepperGeneratorKinematics() {
         printTestResult("Batch Step Acceleration (250 -> ~708.5, 500 -> 1000, 2000 -> 0)",
                         v1 > 700.0f && v1 < 715.0f && v2 > 999.0f && v2 < 1001.0f && v3 < 1.0f);
     }
+}
+
+void testStepperSwitch() {
+    std::cout << "\n=== Testing Stepper Switch ===" << std::endl;
+
+    // 1. Active-high switch
+    Stepper::Mock::Pin pinHigh(16, false, Stepper::Generic::Pin::IoMode::Input, Stepper::Generic::Pin::PullMode::PullDown);
+    Stepper::Mock::Switch swHigh(pinHigh);
+
+    printTestResult("Active-high switch initially released", !swHigh.isPressed() && swHigh.isReleased());
+    printTestResult("Active-high press/release edges",
+                    swHigh.getPressEdge() == Stepper::Generic::Switch::Edge::Rising &&
+                    swHigh.getReleaseEdge() == Stepper::Generic::Switch::Edge::Falling);
+
+    int highPressCount = 0;
+    int highReleaseCount = 0;
+    swHigh.registerCallbackOnPress([&highPressCount]() { highPressCount++; });
+    swHigh.registerCallbackOnRelease([&highReleaseCount]() { highReleaseCount++; });
+
+    swHigh.simulatePress(true);
+    printTestResult("Active-high press triggers onPress and isPressed()",
+                    highPressCount == 1 && highReleaseCount == 0 && swHigh.isPressed() && !swHigh.isReleased());
+
+    swHigh.simulatePress(false);
+    printTestResult("Active-high release triggers onRelease and isReleased()",
+                    highPressCount == 1 && highReleaseCount == 1 && !swHigh.isPressed() && swHigh.isReleased());
+
+    // 2. Active-low (inverted) switch
+    Stepper::Mock::Pin pinLow(17, true, Stepper::Generic::Pin::IoMode::Input, Stepper::Generic::Pin::PullMode::PullUp);
+    Stepper::Mock::Switch swLow(pinLow);
+
+    printTestResult("Active-low switch initially released", !swLow.isPressed() && swLow.isReleased());
+    printTestResult("Active-low press/release edges",
+                    swLow.getPressEdge() == Stepper::Generic::Switch::Edge::Falling &&
+                    swLow.getReleaseEdge() == Stepper::Generic::Switch::Edge::Rising);
+
+    int lowPressCount = 0;
+    int lowReleaseCount = 0;
+    void* lowCtx = reinterpret_cast<void*>(0xABCD);
+    void* receivedLowCtx = nullptr;
+    swLow.registerCallbackOnPress([&lowPressCount, &receivedLowCtx](Stepper::Generic::Switch::Edge edge, void* ctx) {
+        if (edge == Stepper::Generic::Switch::Edge::Falling) {
+            lowPressCount++;
+        }
+        receivedLowCtx = ctx;
+    }, lowCtx);
+    swLow.registerCallbackOnRelease([&lowReleaseCount](Stepper::Generic::Switch::Edge edge) {
+        if (edge == Stepper::Generic::Switch::Edge::Rising) {
+            lowReleaseCount++;
+        }
+    });
+
+    swLow.simulatePress(true);
+    printTestResult("Active-low press fires on Falling with user_ctx",
+                    lowPressCount == 1 && lowReleaseCount == 0 && receivedLowCtx == lowCtx && swLow.isPressed());
+
+    swLow.simulatePress(false);
+    printTestResult("Active-low release fires on Rising",
+                    lowPressCount == 1 && lowReleaseCount == 1 && swLow.isReleased());
+
+    // 3. Partial unregister must not disable interrupt while the other edge remains registered
+    Stepper::Mock::Pin pinPartial(18, false, Stepper::Generic::Pin::IoMode::Input);
+    Stepper::Mock::Switch swPartial(pinPartial);
+    swPartial.disableInterrupt();
+    int partialRisingCount = 0;
+    swPartial.registerCallbackOnRising([&partialRisingCount]() { partialRisingCount++; });
+    swPartial.unregisterCallback(Stepper::Generic::Switch::Edge::Falling);
+    bool stayedEnabled = swPartial.isInterruptEnabled();
+    swPartial.simulateEdge(Stepper::Generic::Switch::Edge::Rising);
+    swPartial.unregisterCallback(Stepper::Generic::Switch::Edge::Rising);
+    bool disabledAfterLastRemoved = !swPartial.isInterruptEnabled();
+    printTestResult("Partial unregister preserves remaining edge interrupt",
+                    stayedEnabled && partialRisingCount == 1 && disabledAfterLastRemoved);
+
+    // 4. Polymorphic relationship: Mock::Endstop as Generic::Switch&, Generic::Endstop&, Mock::Switch&
+    Stepper::Mock::Pin pinEndstop(19, true, Stepper::Generic::Pin::IoMode::Input, Stepper::Generic::Pin::PullMode::PullUp);
+    Stepper::Mock::Endstop endstop(pinEndstop);
+    Stepper::Generic::Switch& asGenericSwitch = endstop;
+    Stepper::Generic::Endstop& asGenericEndstop = endstop;
+    Stepper::Mock::Switch& asMockSwitch = endstop;
+
+    int polyTriggerCount = 0;
+    asGenericEndstop.registerCallbackOnTrigger([&polyTriggerCount]() { polyTriggerCount++; });
+    asMockSwitch.simulatePress(true);
+    bool triggeredBothWays = asGenericEndstop.isTriggered() && asGenericSwitch.isPressed() && polyTriggerCount == 1;
+    asMockSwitch.simulatePress(false);
+    bool releasedBothWays = !asGenericEndstop.isTriggered() && asGenericSwitch.isReleased();
+    printTestResult("Endstop inherits Switch polymorphically", triggeredBothWays && releasedBothWays);
 }
 
 void testStepperEndstop() {
@@ -1025,6 +1114,7 @@ int main() {
     testEnumHelpers();
     testFixedPointSquareroot();
     testStepperGeneratorKinematics();
+    testStepperSwitch();
     testStepperEndstop();
     testStepCountExactness();
     testRotaryAxisHoming();

@@ -1,38 +1,17 @@
 #ifndef STEPPER_ENDSTOP_ESP32_HPP
 #define STEPPER_ENDSTOP_ESP32_HPP
 
-#include <freertos/FreeRTOS.h>
-#include <freertos/task.h>
-#include <freertos/queue.h>
-
+#include "Switch.hpp"
 #include "../Generic/Endstop.hpp"
 
 namespace Stepper {
 namespace ESP32 {
 
-class Endstop : public Generic::Endstop {
+class Endstop : public ESP32::Switch, public Generic::Endstop {
 public:
-    using ISRCallback = void (*)(Edge edge, void* user_ctx);
-
     Endstop() = delete;
-    Endstop(Generic::Pin& pin);
+    explicit Endstop(Generic::Pin& pin);
     ~Endstop() override;
-
-    void init();
-    void enableInterrupt() override;
-    void disableInterrupt() override;
-
-protected:
-    static void IRAM_ATTR isrHandler(void* args);
-    static void task(void* args);
-
-    bool initialized_ {false};
-    bool enabled_ {false};
-
-    QueueHandle_t eventQueue_ {nullptr};
-    TaskHandle_t taskHandle_ {nullptr};
-
-    volatile uint32_t lastInterruptTimeUs_ {0};
 };
 
 } // namespace ESP32

@@ -10,6 +10,7 @@ Pin	KEYWORD1
 Driver	KEYWORD1
 Generator	KEYWORD1
 Motor	KEYWORD1
+Switch	KEYWORD1
 Endstop	KEYWORD1
 Axis	KEYWORD1
 LinearAxis	KEYWORD1
@@ -24,6 +25,7 @@ RotaryAxisAssembly	KEYWORD1
 PinConfig	KEYWORD1
 DriverConfig	KEYWORD1
 MotorConfig	KEYWORD1
+SwitchConfig	KEYWORD1
 EndstopConfig	KEYWORD1
 AxisConfig	KEYWORD1
 LinearAxisConfig	KEYWORD1
@@ -76,7 +78,12 @@ setEndstopMax	KEYWORD2
 setEndstops	KEYWORD2
 enableLimitProtection	KEYWORD2
 isDirectionAllowed	KEYWORD2
+isPressed	KEYWORD2
+isReleased	KEYWORD2
 isTriggered	KEYWORD2
+registerCallbackOnPress	KEYWORD2
+registerCallbackOnRelease	KEYWORD2
+registerCallbackOnTrigger	KEYWORD2
 setDebounceUs	KEYWORD2
 home	KEYWORD2
 homeMin	KEYWORD2
