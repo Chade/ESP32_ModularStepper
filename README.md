@@ -9,10 +9,10 @@ Each layer depends on the layer below it via clean abstractions (`Stepper::Gener
 ```
 Pin -> Driver (MCPWM) -> Generator (UQ20x12 kinematics) -> Motor -> Axis (LinearAxis / RotaryAxis)
                                                                        ^
-Endstop (debounced GPIO ISR) ------------------------------------------+
+Switch / Endstop / QuadratureEncoder (GPIO ISR) -----------------------+
 Homing (single / dual endstop, sync & async FreeRTOS task)
 StopController / ESP32::Event (central pause / resume / fastStop / emergencyStop + latch)
-Assembly (MotorAssembly, LinearAxisAssembly, RotaryAxisAssembly)
+Assembly (MotorAssembly, LinearAxisAssembly, RotaryAxisAssembly, QuadratureEncoderAssembly)
 ```
 
 - **Small modular units**: Use `MotorAssembly::create(motorCfg)` for a standalone `Pin -> Driver -> Generator -> Motor` stack, or `LinearAxisAssembly::create(axisCfg)` / `RotaryAxisAssembly::create(axisCfg)` for full axes with optional endstops and soft limits.
@@ -26,7 +26,6 @@ Assembly (MotorAssembly, LinearAxisAssembly, RotaryAxisAssembly)
 ## Dependencies
 
 - **Required**: [`FixedPoints`](https://github.com/Pharap/FixedPointsArduino) (`FixedPoints` 1.1.2+)
-- **Example-only**: `ESP32RotaryEncoder` (required only by `examples/LinearAxisEncoder`)
 
 ## Installation
 
@@ -78,7 +77,7 @@ void loop() {
 ## Examples
 
 - **`examples/BasicLinearAxis`**: Minimal self-contained linear axis setup using `LinearAxisAssembly`, `StopController`, and stopping modes (`pause`, `resume`, `fastStop`, `emergencyStop`).
-- **`examples/LinearAxisEncoder`**: Full interactive example with `ESP32RotaryEncoder`, dual endstops (`Min` / `Max`), and asynchronous `MinThenMax` homing.
+- **`examples/LinearAxisEncoder`**: Full interactive example with `QuadratureEncoderAssembly`, dual endstops (`Min` / `Max`), and asynchronous `MinThenMax` homing.
 
 ## Running Host Unit Tests
 

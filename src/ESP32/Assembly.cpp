@@ -4,6 +4,8 @@
 #include "Endstop.hpp"
 #include "Generator.hpp"
 #include "Pin.hpp"
+#include "QuadratureEncoder.hpp"
+#include "Switch.hpp"
 #include "../Generic/Log.hpp"
 
 namespace Stepper {
@@ -283,6 +285,63 @@ std::unique_ptr<RotaryAxisAssembly> RotaryAxisAssembly::create(std::unique_ptr<M
     }
 
     return assembly;
+}
+
+// =============================================================================
+// QuadratureEncoderAssembly
+// =============================================================================
+
+std::unique_ptr<QuadratureEncoderAssembly> QuadratureEncoderAssembly::create(
+        const Generic::QuadratureEncoderConfig& config) {
+    if (!isInputCompatible(config.pinA.ioMode)) {
+        LOG_ERROR("Invalid QuadratureEncoderConfig: pinA must use Input or Input_Output IoMode");
+        return nullptr;
+    }
+    if (!isInputCompatible(config.pinB.ioMode)) {
+        LOG_ERROR("Invalid QuadratureEncoderConfig: pinB must use Input or Input_Output IoMode");
+        return nullptr;
+    }
+    if (config.pinA.gpio == config.pinB.gpio) {
+        LOG_ERROR("Invalid QuadratureEncoderConfig: pinA and pinB cannot share GPIO %u", config.pinA.gpio);
+        return nullptr;
+    }
+    if (config.button.enabled && !isInputCompatible(config.button.pin.ioMode)) {
+        LOG_ERROR("Invalid QuadratureEncoderConfig: button pin must use Input or Input_Output IoMode");
+        return nullptr;
+    }
+
+    std::unique_ptr<QuadratureEncoderAssembly> assembly(new QuadratureEncoderAssembly());
+    assembly->pinA_ = createPin(config.pinA);
+    assembly->pinB_ = createPin(config.pinB);
+
+    if (config.button.enabled) {
+        assembly->pinButton_ = createPin(config.button.pin);
+        assembly->button_ = std::make_unique<ESP32::Switch>(*assembly->pinButton_);
+        assembly->button_->setDebounceUs(config.button.debounceUs);
+    }
+
+    assembly->encoder_ = std::make_unique<ESP32::QuadratureEncoder>(
+        *assembly->pinA_,
+        *assembly->pinB_,
+        assembly->button_.get(),
+        config.stepsPerDetent);
+    assembly->encoder_->setInverted(config.invertDirection);
+
+    if (!assembly->encoder_->init()) {
+        LOG_ERROR("QuadratureEncoderAssembly: failed to initialize encoder");
+        return nullptr;
+    }
+
+    return assembly;
+}
+
+QuadratureEncoderAssembly::~QuadratureEncoderAssembly() {
+    if (encoder_) {
+        encoder_->unregisterCallback();
+    }
+    if (button_) {
+        button_->unregisterCallback();
+    }
 }
 
 } // namespace ESP32

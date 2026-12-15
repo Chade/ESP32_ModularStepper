@@ -12,7 +12,9 @@
 #include "../Generic/Generator.hpp"
 #include "../Generic/Motor.hpp"
 #include "../Generic/Pin.hpp"
+#include "../Generic/QuadratureEncoder.hpp"
 #include "../Generic/StopController.hpp"
+#include "../Generic/Switch.hpp"
 
 namespace Stepper {
 namespace ESP32 {
@@ -148,6 +150,44 @@ public:
 
 private:
     RotaryAxisAssembly() = default;
+};
+
+// Standalone assembly for a quadrature encoder: owns Pins -> optional Switch button -> QuadratureEncoder
+class QuadratureEncoderAssembly {
+public:
+    static std::unique_ptr<QuadratureEncoderAssembly> create(const Generic::QuadratureEncoderConfig& config);
+
+    ~QuadratureEncoderAssembly();
+
+    QuadratureEncoderAssembly(const QuadratureEncoderAssembly&) = delete;
+    QuadratureEncoderAssembly& operator=(const QuadratureEncoderAssembly&) = delete;
+    QuadratureEncoderAssembly(QuadratureEncoderAssembly&&) = delete;
+    QuadratureEncoderAssembly& operator=(QuadratureEncoderAssembly&&) = delete;
+
+    Generic::QuadratureEncoder& encoder() { return *encoder_; }
+    const Generic::QuadratureEncoder& encoder() const { return *encoder_; }
+
+    Generic::Pin& pinA() { return *pinA_; }
+    const Generic::Pin& pinA() const { return *pinA_; }
+
+    Generic::Pin& pinB() { return *pinB_; }
+    const Generic::Pin& pinB() const { return *pinB_; }
+
+    Generic::Pin* pinButton() { return pinButton_.get(); }
+    const Generic::Pin* pinButton() const { return pinButton_.get(); }
+
+    Generic::Switch* button() { return button_.get(); }
+    const Generic::Switch* button() const { return button_.get(); }
+
+private:
+    QuadratureEncoderAssembly() = default;
+
+    // Declaration order == construction order; reverse == destruction order
+    std::unique_ptr<Generic::Pin> pinA_;
+    std::unique_ptr<Generic::Pin> pinB_;
+    std::unique_ptr<Generic::Pin> pinButton_;
+    std::unique_ptr<Generic::Switch> button_;
+    std::unique_ptr<Generic::QuadratureEncoder> encoder_;
 };
 
 } // namespace ESP32

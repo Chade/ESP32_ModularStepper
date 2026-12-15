@@ -16,6 +16,7 @@
 #include "StepperDriver_Mock.hpp"
 #include "StepperSwitch_Mock.hpp"
 #include "StepperEndstop_Mock.hpp"
+#include "StepperQuadratureEncoder_Mock.hpp"
 #include "StepperGenerator_Mock.hpp"
 
 using UQ20x12 = UFixed<20, 12>;
@@ -278,6 +279,163 @@ void testStepperSwitch() {
     asMockSwitch.simulatePress(false);
     bool releasedBothWays = !asGenericEndstop.isTriggered() && asGenericSwitch.isReleased();
     printTestResult("Endstop inherits Switch polymorphically", triggeredBothWays && releasedBothWays);
+}
+
+void testQuadratureEncoder() {
+    std::cout << "\n=== Testing Quadrature Decoder & Encoder ===" << std::endl;
+
+    // 1. QuadratureDecoder: CW, CCW, bounce, invalid jump, custom stepsPerDetent, reset
+    {
+        Stepper::Generic::QuadratureDecoder dec;
+        dec.reset(0b00);
+
+        // One full CW detent (00 -> 10 -> 11 -> 01 -> 00) -> +1
+        bool cwOk = (dec.update(0b10) == 0) &&
+                    (dec.update(0b11) == 0) &&
+                    (dec.update(0b01) == 0) &&
+                    (dec.update(0b00) == 1);
+        printTestResult("QuadratureDecoder full CW detent returns +1", cwOk);
+
+        // One full CCW detent (00 -> 01 -> 11 -> 10 -> 00) -> -1
+        bool ccwOk = (dec.update(0b01) == 0) &&
+                     (dec.update(0b11) == 0) &&
+                     (dec.update(0b10) == 0) &&
+                     (dec.update(0b00) == -1);
+        printTestResult("QuadratureDecoder full CCW detent returns -1", ccwOk);
+
+        // Bounce back and forth on one edge produces 0 clicks
+        bool bounceOk = (dec.update(0b10) == 0) &&
+                        (dec.update(0b00) == 0) &&
+                        (dec.update(0b10) == 0) &&
+                        (dec.update(0b00) == 0);
+        printTestResult("QuadratureDecoder bounce produces 0 clicks", bounceOk);
+
+        // Invalid 2-bit jump (00 -> 11) produces 0 clicks, does not corrupt next detent
+        bool jumpOk = (dec.update(0b11) == 0);
+        dec.reset(0b00);
+        printTestResult("QuadratureDecoder invalid jump produces 0 clicks", jumpOk);
+
+        // Custom stepsPerDetent (2 steps per detent) and 0-clamping to 1
+        Stepper::Generic::QuadratureDecoder dec2(2);
+        dec2.reset(0b00);
+        bool halfDetentOk = (dec2.update(0b10) == 0) && (dec2.update(0b11) == 1);
+        Stepper::Generic::QuadratureDecoder dec0(0);
+        bool clampZeroOk = (dec0.getStepsPerDetent() == 1) && (dec0.update(0b10) == 1);
+        printTestResult("QuadratureDecoder custom stepsPerDetent and 0-clamp", halfDetentOk && clampZeroOk);
+    }
+
+    // 2. Mock::QuadratureEncoder without button: position, delta, reset, inverted, callbacks
+    {
+        Stepper::Mock::Pin pinA(1, false, Stepper::Generic::Pin::IoMode::Input, Stepper::Generic::Pin::PullMode::PullUp);
+        Stepper::Mock::Pin pinB(2, false, Stepper::Generic::Pin::IoMode::Input, Stepper::Generic::Pin::PullMode::PullUp);
+        pinA.setLevel(false);
+        pinB.setLevel(false);
+
+        Stepper::Mock::QuadratureEncoder enc(pinA, pinB);
+        enc.init();
+        printTestResult("QuadratureEncoder without button reports hasButton() == false",
+                        !enc.hasButton() && enc.getButton() == nullptr && !enc.isButtonPressed() && enc.isButtonReleased());
+
+        enc.simulateDetentCW();
+        enc.simulateDetentCW();
+        enc.simulateDetentCCW();
+        printTestResult("QuadratureEncoder tracks position and peekDelta/consumeDelta",
+                        enc.getPosition() == 1 && enc.peekDelta() == 1 &&
+                        enc.consumeDelta() == 1 && enc.consumeDelta() == 0 && enc.getPosition() == 1);
+
+        enc.setPosition(42);
+        printTestResult("QuadratureEncoder setPosition updates position", enc.getPosition() == 42);
+
+        enc.reset(-5);
+        printTestResult("QuadratureEncoder reset updates position and clears delta",
+                        enc.getPosition() == -5 && enc.peekDelta() == 0);
+
+        enc.setInverted(true);
+        enc.simulateDetentCW();
+        printTestResult("QuadratureEncoder setInverted reverses direction",
+                        enc.isInverted() && enc.getPosition() == -6 && enc.consumeDelta() == -1);
+        enc.setInverted(false);
+
+        // 3-arg callback with user_ctx
+        int cbCount = 0;
+        int32_t lastDelta = 0;
+        int32_t lastPos = 0;
+        void* expectedCtx = reinterpret_cast<void*>(0x1234);
+        void* receivedCtx = nullptr;
+        enc.registerCallback([&](int32_t delta, int32_t pos, void* ctx) {
+            cbCount++;
+            lastDelta = delta;
+            lastPos = pos;
+            receivedCtx = ctx;
+        }, expectedCtx);
+
+        enc.simulateDetentCW();
+        printTestResult("QuadratureEncoder 3-arg TurnCallback fires with user_ctx",
+                        cbCount == 1 && lastDelta == 1 && lastPos == -5 && receivedCtx == expectedCtx);
+
+        // 2-arg SimpleTurnCallback
+        int simpleCount = 0;
+        int32_t simplePos = 0;
+        enc.registerCallback([&](int32_t delta, int32_t pos) {
+            simpleCount += delta;
+            simplePos = pos;
+        });
+        enc.simulateDetentCW();
+        printTestResult("QuadratureEncoder 2-arg SimpleTurnCallback fires",
+                        simpleCount == 1 && simplePos == -4);
+
+        // 1-arg DeltaCallback
+        int deltaSum = 0;
+        enc.registerCallback([&](int32_t delta) {
+            deltaSum += delta;
+        });
+        enc.simulateDetentCCW();
+        printTestResult("QuadratureEncoder 1-arg DeltaCallback fires",
+                        deltaSum == -1 && enc.hasCallback());
+
+        // nullptr unregisters callback
+        enc.registerCallback(nullptr);
+        enc.simulateDetentCW();
+        printTestResult("QuadratureEncoder nullptr unregisters callback",
+                        !enc.hasCallback() && deltaSum == -1);
+
+        // disableInterrupt / enableInterrupt
+        enc.disableInterrupt();
+        enc.consumeDelta();
+        int32_t posBefore = enc.getPosition();
+        enc.simulateDetentCW();
+        bool ignoredWhileDisabled = (enc.getPosition() == posBefore && enc.peekDelta() == 0);
+        enc.enableInterrupt();
+        enc.simulateDetentCW();
+        bool worksAfterReenable = (enc.getPosition() == posBefore + 1 && enc.consumeDelta() == 1);
+        printTestResult("QuadratureEncoder disableInterrupt/enableInterrupt gates transitions",
+                        ignoredWhileDisabled && worksAfterReenable);
+    }
+
+    // 3. Mock::QuadratureEncoder with Switch button
+    {
+        Stepper::Mock::Pin pinA(3, false, Stepper::Generic::Pin::IoMode::Input, Stepper::Generic::Pin::PullMode::PullUp);
+        Stepper::Mock::Pin pinB(4, false, Stepper::Generic::Pin::IoMode::Input, Stepper::Generic::Pin::PullMode::PullUp);
+        Stepper::Mock::Pin pinSw(5, true, Stepper::Generic::Pin::IoMode::Input, Stepper::Generic::Pin::PullMode::PullUp);
+        Stepper::Mock::Switch sw(pinSw);
+        Stepper::Mock::QuadratureEncoder enc(pinA, pinB, sw);
+        enc.init();
+
+        int pressCount = 0;
+        int releaseCount = 0;
+        enc.registerButtonCallbackOnPress([&pressCount]() { pressCount++; });
+        enc.registerButtonCallbackOnRelease([&releaseCount]() { releaseCount++; });
+
+        sw.simulatePress(true);
+        bool pressedOk = enc.hasButton() && enc.isButtonPressed() && !enc.isButtonReleased() && pressCount == 1;
+        sw.simulatePress(false);
+        bool releasedOk = !enc.isButtonPressed() && enc.isButtonReleased() && releaseCount == 1;
+        enc.unregisterButtonCallback();
+        sw.simulatePress(true);
+        bool unregOk = (pressCount == 1);
+        printTestResult("QuadratureEncoder forwards Switch button state and callbacks",
+                        pressedOk && releasedOk && unregOk);
+    }
 }
 
 void testStepperEndstop() {
@@ -1116,6 +1274,7 @@ int main() {
     testStepperGeneratorKinematics();
     testStepperSwitch();
     testStepperEndstop();
+    testQuadratureEncoder();
     testStepCountExactness();
     testRotaryAxisHoming();
     testDualEndstopHoming();

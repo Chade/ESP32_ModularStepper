@@ -77,6 +77,14 @@ struct RotaryAxisConfig : public AxisConfig {
     bool continuous {true};
 };
 
+struct QuadratureEncoderConfig {
+    PinConfig pinA {0, false, Pin::IoMode::Input, Pin::PullMode::PullUp};
+    PinConfig pinB {0, false, Pin::IoMode::Input, Pin::PullMode::PullUp};
+    SwitchConfig button;
+    uint8_t stepsPerDetent {4};
+    bool invertDirection {false};
+};
+
 } // namespace Generic
 } // namespace Stepper
 

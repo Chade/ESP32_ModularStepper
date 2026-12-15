@@ -1,13 +1,15 @@
-#include <ESP32RotaryEncoder.h>
 #include <ESP32_ModularStepper.h>
 
 #include <memory>
 
-RotaryEncoder rotaryEncoder( 19, 18, 5, 21 );
-
+std::unique_ptr<Stepper::ESP32::Pin> encoderVccPin;
+std::unique_ptr<Stepper::ESP32::QuadratureEncoderAssembly> encoderAssembly;
 std::unique_ptr<Stepper::ESP32::LinearAxisAssembly> axisAssembly;
 Stepper::Generic::LinearAxis::LinearAxisTask task;
 Stepper::ESP32::Homing homing;
+
+unsigned long buttonPressStartMs = 0;
+bool buttonPressed = false;
 
 void setup() {
   Serial.begin(115200);
@@ -52,10 +54,27 @@ void setup() {
   task.acceleration = 10.0f;
   task.deceleration = 10.0f;
 
-  rotaryEncoder.setEncoderType( EncoderType::HAS_PULLUP );
-  rotaryEncoder.setBoundaries(-100, 100, false);
-  rotaryEncoder.setStepValue(1);
-  rotaryEncoder.setEncoderValue(task.position);
+  // Power rotary encoder module on GPIO 21
+  encoderVccPin = std::make_unique<Stepper::ESP32::Pin>(
+      21, false, Stepper::Generic::Pin::IoMode::Output, Stepper::Generic::Pin::PullMode::Floating);
+  encoderVccPin->enable();
+
+  // Configure quadrature encoder (A=19, B=18) with active-low pushbutton (SW=5)
+  Stepper::Generic::QuadratureEncoderConfig encCfg;
+  encCfg.pinA = {19, false, Stepper::Generic::Pin::IoMode::Input, Stepper::Generic::Pin::PullMode::PullUp};
+  encCfg.pinB = {18, false, Stepper::Generic::Pin::IoMode::Input, Stepper::Generic::Pin::PullMode::PullUp};
+  encCfg.button.enabled = true;
+  encCfg.button.pin = {5, true, Stepper::Generic::Pin::IoMode::Input, Stepper::Generic::Pin::PullMode::PullUp};
+  encCfg.button.debounceUs = 25000;
+
+  encoderAssembly = Stepper::ESP32::QuadratureEncoderAssembly::create(encCfg);
+  if (!encoderAssembly) {
+    LOG_ERROR("Failed to initialize QuadratureEncoderAssembly");
+    return;
+  }
+
+  auto& encoder = encoderAssembly->encoder();
+  encoder.setPosition(static_cast<int32_t>(task.position));
 
   // Initialize dual-endstop homing (Min -> Max)
   Stepper::Generic::Homing::Config homingCfg;
@@ -70,16 +89,31 @@ void setup() {
   homingCfg.homePosition = 0.0f;
   homing.setConfig(homingCfg);
 
-  rotaryEncoder.onTurned([](long value) {
+  encoder.registerCallback([&encoder](int32_t /*delta*/, int32_t position) {
+    int32_t clamped = position;
+    if (clamped < -100) {
+      clamped = -100;
+      encoder.setPosition(clamped);
+    } else if (clamped > 100) {
+      clamped = 100;
+      encoder.setPosition(clamped);
+    }
     Serial.print("Position: ");
-    Serial.println(value);
-    task.position = value;
+    Serial.println(clamped);
+    task.position = static_cast<float>(clamped);
   });
 
-  rotaryEncoder.onPressed([](unsigned long duration) {
-    if (!axisAssembly) {
+  encoder.registerButtonCallbackOnPress([]() {
+    buttonPressStartMs = millis();
+    buttonPressed = true;
+  });
+
+  encoder.registerButtonCallbackOnRelease([]() {
+    if (!buttonPressed || !axisAssembly) {
       return;
     }
+    buttonPressed = false;
+    const unsigned long duration = millis() - buttonPressStartMs;
     auto& axis = axisAssembly->axis();
     Serial.println("Run task");
     if (duration > 500) {
@@ -95,7 +129,6 @@ void setup() {
     axis.run(task);
   });
 
-  rotaryEncoder.begin();
   axisAssembly->driver().enable();
 }
 
