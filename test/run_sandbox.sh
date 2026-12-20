@@ -29,6 +29,7 @@ g++ -std=c++17 -pthread -Wall -Wextra -Wno-unused-parameter -Wno-unused-but-set-
     "$PROJECT_DIR/src/Generic/Axis_Rotary.cpp" \
     "$PROJECT_DIR/src/Generic/Axis_Linear.cpp" \
     "$PROJECT_DIR/src/Generic/Homing.cpp" \
+    "$PROJECT_DIR/src/Generic/MCP23017.cpp" \
     "$PROJECT_DIR/src/Generic/StopController.cpp" \
     sandbox_test.cpp -o "$TARGET"
 

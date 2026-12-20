@@ -7,6 +7,9 @@
 #######################################
 
 Pin	KEYWORD1
+PortExpander	KEYWORD1
+PortExpanderPin	KEYWORD1
+MCP23017	KEYWORD1
 Driver	KEYWORD1
 Generator	KEYWORD1
 Motor	KEYWORD1
@@ -42,6 +45,7 @@ RotaryAxisTask	KEYWORD1
 StopEventData	KEYWORD1
 Direction	KEYWORD1
 State	KEYWORD1
+InterruptMode	KEYWORD1
 StopEventId	KEYWORD1
 TaskEventId	KEYWORD1
 UQ20x12	KEYWORD1
@@ -51,6 +55,18 @@ UQ20x12	KEYWORD1
 #######################################
 
 create	KEYWORD2
+createPin	KEYWORD2
+writePort	KEYWORD2
+readPort	KEYWORD2
+handleInterrupt	KEYWORD2
+isNative	KEYWORD2
+supportsInterrupt	KEYWORD2
+attachInterrupt	KEYWORD2
+detachInterrupt	KEYWORD2
+applyConfig	KEYWORD2
+getBusHandle	KEYWORD2
+getPinCount	KEYWORD2
+getExpander	KEYWORD2
 init	KEYWORD2
 run	KEYWORD2
 stop	KEYWORD2

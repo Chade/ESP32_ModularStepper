@@ -7,14 +7,33 @@
 #include "QuadratureEncoder.hpp"
 #include "Switch.hpp"
 #include "../Generic/Log.hpp"
+#include "../Generic/PortExpander.hpp"
 
 namespace Stepper {
 namespace ESP32 {
 
 namespace {
 
-std::unique_ptr<ESP32::Pin> createPin(const Generic::PinConfig& cfg) {
+std::unique_ptr<Generic::Pin> createPin(const Generic::PinConfig& cfg) {
+    if (cfg.expander != nullptr) {
+        return cfg.expander->createPin(cfg.gpio, cfg.inverse, cfg.ioMode, cfg.pullMode);
+    }
     return std::make_unique<ESP32::Pin>(cfg.gpio, cfg.inverse, cfg.ioMode, cfg.pullMode);
+}
+
+bool isValidPinConfig(const Generic::PinConfig& cfg, const char* name) {
+    if (cfg.expander != nullptr) {
+        if (!cfg.expander->isInitialized()) {
+            LOG_ERROR("Invalid %s: port expander is not initialized", name);
+            return false;
+        }
+        if (cfg.gpio >= cfg.expander->getPinCount()) {
+            LOG_ERROR("Invalid %s: expander pin %u out of range (max %u)",
+                      name, cfg.gpio, static_cast<unsigned>(cfg.expander->getPinCount()));
+            return false;
+        }
+    }
+    return true;
 }
 
 bool isInputCompatible(Generic::Pin::IoMode mode) {
@@ -40,6 +59,17 @@ std::unique_ptr<MotorAssembly> MotorAssembly::create(const Generic::MotorConfig&
     }
     if (config.gearRatio <= 0.0f) {
         LOG_ERROR("Invalid MotorConfig: gearRatio must be > 0");
+        return nullptr;
+    }
+    if (config.driver.stepPin.expander != nullptr) {
+        LOG_ERROR("Invalid MotorConfig: stepPin must be a native ESP32 GPIO pin");
+        return nullptr;
+    }
+    if (sharedEnablePin == nullptr && config.driver.hasEnablePin &&
+        !isValidPinConfig(config.driver.enablePin, "MotorConfig::enablePin")) {
+        return nullptr;
+    }
+    if (!isValidPinConfig(config.driver.directionPin, "MotorConfig::directionPin")) {
         return nullptr;
     }
 
@@ -138,8 +168,14 @@ bool AxisAssembly::initMotorAndEndstops(std::unique_ptr<MotorAssembly> motorAsse
         LOG_ERROR("Invalid AxisConfig: endstopMin pin must use Input or Input_Output IoMode");
         return false;
     }
+    if (config.endstopMin.enabled && !isValidPinConfig(config.endstopMin.pin, "AxisConfig::endstopMin.pin")) {
+        return false;
+    }
     if (config.endstopMax.enabled && !isInputCompatible(config.endstopMax.pin.ioMode)) {
         LOG_ERROR("Invalid AxisConfig: endstopMax pin must use Input or Input_Output IoMode");
+        return false;
+    }
+    if (config.endstopMax.enabled && !isValidPinConfig(config.endstopMax.pin, "AxisConfig::endstopMax.pin")) {
         return false;
     }
 
@@ -301,12 +337,19 @@ std::unique_ptr<QuadratureEncoderAssembly> QuadratureEncoderAssembly::create(
         LOG_ERROR("Invalid QuadratureEncoderConfig: pinB must use Input or Input_Output IoMode");
         return nullptr;
     }
-    if (config.pinA.gpio == config.pinB.gpio) {
-        LOG_ERROR("Invalid QuadratureEncoderConfig: pinA and pinB cannot share GPIO %u", config.pinA.gpio);
+    if (!isValidPinConfig(config.pinA, "QuadratureEncoderConfig::pinA") ||
+        !isValidPinConfig(config.pinB, "QuadratureEncoderConfig::pinB")) {
+        return nullptr;
+    }
+    if (config.pinA.expander == config.pinB.expander && config.pinA.gpio == config.pinB.gpio) {
+        LOG_ERROR("Invalid QuadratureEncoderConfig: pinA and pinB cannot share pin %u", config.pinA.gpio);
         return nullptr;
     }
     if (config.button.enabled && !isInputCompatible(config.button.pin.ioMode)) {
         LOG_ERROR("Invalid QuadratureEncoderConfig: button pin must use Input or Input_Output IoMode");
+        return nullptr;
+    }
+    if (config.button.enabled && !isValidPinConfig(config.button.pin, "QuadratureEncoderConfig::button.pin")) {
         return nullptr;
     }
 

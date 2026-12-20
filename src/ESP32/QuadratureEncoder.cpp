@@ -11,7 +11,8 @@ QuadratureEncoder::QuadratureEncoder(Generic::Pin& pinA,
                                      uint8_t stepsPerDetent)
         : Generic::QuadratureEncoder(pinA, pinB, button, stepsPerDetent),
           gpioA_(static_cast<gpio_num_t>(pinA_.getPin())),
-          gpioB_(static_cast<gpio_num_t>(pinB_.getPin())) {
+          gpioB_(static_cast<gpio_num_t>(pinB_.getPin())),
+          useNativeIsr_(pinA_.isNative() && pinB_.isNative()) {
 }
 
 QuadratureEncoder::QuadratureEncoder(Generic::Pin& pinA,
@@ -27,10 +28,15 @@ QuadratureEncoder::~QuadratureEncoder() {
         enabled_ = false;
         portEXIT_CRITICAL(&mux_);
 
-        gpio_intr_disable(gpioA_);
-        gpio_intr_disable(gpioB_);
-        gpio_isr_handler_remove(gpioA_);
-        gpio_isr_handler_remove(gpioB_);
+        if (useNativeIsr_) {
+            gpio_intr_disable(gpioA_);
+            gpio_intr_disable(gpioB_);
+            gpio_isr_handler_remove(gpioA_);
+            gpio_isr_handler_remove(gpioB_);
+        } else {
+            pinA_.detachInterrupt();
+            pinB_.detachInterrupt();
+        }
         initialized_ = false;
     }
 
@@ -52,6 +58,60 @@ QuadratureEncoder::~QuadratureEncoder() {
 
 bool QuadratureEncoder::init() {
     if (initialized_) {
+        return true;
+    }
+
+    if (&pinA_ == &pinB_) {
+        LOG_ERROR("QuadratureEncoder: pinA and pinB cannot be the same Pin instance");
+        return false;
+    }
+
+    if (pinA_.isNative() != pinB_.isNative()) {
+        LOG_ERROR("QuadratureEncoder: pinA and pinB must both be native or both be expander pins");
+        return false;
+    }
+
+    if (!useNativeIsr_) {
+        if (!pinA_.supportsInterrupt() || !pinB_.supportsInterrupt()) {
+            LOG_ERROR("QuadratureEncoder: expander pins must support interrupts");
+            return false;
+        }
+
+        portENTER_CRITICAL(&mux_);
+        enabled_ = false;
+        portEXIT_CRITICAL(&mux_);
+
+        if (!pinA_.attachInterrupt(Generic::Pin::InterruptMode::AnyEdge, QuadratureEncoder::expanderEdgeHandler, this)) {
+            LOG_ERROR("QuadratureEncoder: failed to attach interrupt on pinA (%u)", pinA_.getPin());
+            return false;
+        }
+
+        if (!pinB_.attachInterrupt(Generic::Pin::InterruptMode::AnyEdge, QuadratureEncoder::expanderEdgeHandler, this)) {
+            LOG_ERROR("QuadratureEncoder: failed to attach interrupt on pinB (%u)", pinB_.getPin());
+            pinA_.detachInterrupt();
+            return false;
+        }
+
+        const uint8_t ab = readAbState();
+        portENTER_CRITICAL(&mux_);
+        decoder_.reset(ab);
+        delta_.store(0, std::memory_order_release);
+        callbackDelta_.store(0, std::memory_order_release);
+        initialized_ = true;
+        enabled_ = true;
+        portEXIT_CRITICAL(&mux_);
+
+        if (!pinA_.enableInterrupt() || !pinB_.enableInterrupt()) {
+            LOG_ERROR("QuadratureEncoder: failed to enable interrupts on expander pins");
+            portENTER_CRITICAL(&mux_);
+            enabled_ = false;
+            initialized_ = false;
+            portEXIT_CRITICAL(&mux_);
+            pinA_.detachInterrupt();
+            pinB_.detachInterrupt();
+            return false;
+        }
+
         return true;
     }
 
@@ -146,24 +206,41 @@ void QuadratureEncoder::enableInterrupt() {
         return;
     }
     if (!enabled_) {
-        portENTER_CRITICAL(&mux_);
-        decoder_.reset(readAbStateRaw());
-        enabled_ = true;
-        portEXIT_CRITICAL(&mux_);
+        if (useNativeIsr_) {
+            portENTER_CRITICAL(&mux_);
+            decoder_.reset(readAbStateRaw());
+            enabled_ = true;
+            portEXIT_CRITICAL(&mux_);
 
-        esp_err_t errA = gpio_intr_enable(gpioA_);
-        esp_err_t errB = gpio_intr_enable(gpioB_);
-        if (errA != ESP_OK || errB != ESP_OK) {
-            LOG_ERROR("QuadratureEncoder: gpio_intr_enable failed (%d, %d)",
-                      static_cast<int>(errA), static_cast<int>(errB));
+            esp_err_t errA = gpio_intr_enable(gpioA_);
+            esp_err_t errB = gpio_intr_enable(gpioB_);
+            if (errA != ESP_OK || errB != ESP_OK) {
+                LOG_ERROR("QuadratureEncoder: gpio_intr_enable failed (%d, %d)",
+                          static_cast<int>(errA), static_cast<int>(errB));
+            }
+        } else {
+            const uint8_t ab = readAbState();
+            portENTER_CRITICAL(&mux_);
+            decoder_.reset(ab);
+            enabled_ = true;
+            portEXIT_CRITICAL(&mux_);
+
+            if (!pinA_.enableInterrupt() || !pinB_.enableInterrupt()) {
+                LOG_ERROR("QuadratureEncoder: failed to enable expander interrupts");
+            }
         }
     }
 }
 
 void QuadratureEncoder::disableInterrupt() {
     if (initialized_ && enabled_) {
-        gpio_intr_disable(gpioA_);
-        gpio_intr_disable(gpioB_);
+        if (useNativeIsr_) {
+            gpio_intr_disable(gpioA_);
+            gpio_intr_disable(gpioB_);
+        } else {
+            pinA_.disableInterrupt();
+            pinB_.disableInterrupt();
+        }
         portENTER_CRITICAL(&mux_);
         enabled_ = false;
         portEXIT_CRITICAL(&mux_);
@@ -177,11 +254,12 @@ void QuadratureEncoder::setStepsPerDetent(uint8_t stepsPerDetent) {
 }
 
 void QuadratureEncoder::reset(int32_t position) {
+    const uint8_t ab = useNativeIsr_ ? readAbStateRaw() : readAbState();
     portENTER_CRITICAL(&mux_);
     position_.store(position, std::memory_order_release);
     delta_.store(0, std::memory_order_release);
     callbackDelta_.store(0, std::memory_order_release);
-    decoder_.reset(readAbStateRaw());
+    decoder_.reset(ab);
     portEXIT_CRITICAL(&mux_);
 }
 
@@ -245,6 +323,33 @@ void IRAM_ATTR QuadratureEncoder::isrHandler(void* args) {
             BaseType_t xHigherPriorityTaskWoken = pdFALSE;
             vTaskNotifyGiveFromISR(task, &xHigherPriorityTaskWoken);
             portYIELD_FROM_ISR(xHigherPriorityTaskWoken);
+        }
+    }
+}
+
+void QuadratureEncoder::expanderEdgeHandler(bool /*level*/, bool fromIsr, void* args) {
+    QuadratureEncoder* self = static_cast<QuadratureEncoder*>(args);
+    if (self == nullptr || !self->enabled_ || fromIsr) {
+        return;
+    }
+
+    const uint8_t ab = self->readAbState();
+
+    portENTER_CRITICAL(&self->mux_);
+    int32_t clicks = self->decoder_.update(ab);
+    portEXIT_CRITICAL(&self->mux_);
+
+    if (clicks != 0) {
+        if (self->inverted_.load(std::memory_order_relaxed)) {
+            clicks = -clicks;
+        }
+        self->position_.fetch_add(clicks, std::memory_order_acq_rel);
+        self->delta_.fetch_add(clicks, std::memory_order_acq_rel);
+
+        TaskHandle_t task = self->taskHandle_.load(std::memory_order_acquire);
+        if (task != nullptr) {
+            self->callbackDelta_.fetch_add(clicks, std::memory_order_acq_rel);
+            xTaskNotifyGive(task);
         }
     }
 }

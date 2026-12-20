@@ -8,11 +8,14 @@
 namespace Stepper {
 namespace Generic {
 
+class PortExpander;
+
 struct PinConfig {
     uint8_t gpio {0};
     bool inverse {false};
     Pin::IoMode ioMode {Pin::IoMode::Input_Output};
     Pin::PullMode pullMode {Pin::PullMode::Floating};
+    PortExpander* expander {nullptr};
 };
 
 struct DriverConfig {

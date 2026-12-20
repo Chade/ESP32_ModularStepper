@@ -13,10 +13,10 @@ namespace Mock {
     public:
         Driver() = delete;
 
-        Driver(Pin* enablePin, Pin& stepPin, Pin& directionPin, uint8_t microsteps = 1)
+        Driver(Generic::Pin* enablePin, Generic::Pin& stepPin, Generic::Pin& directionPin, uint8_t microsteps = 1)
                 : Stepper::Generic::Driver(enablePin, stepPin, directionPin, microsteps) {};
 
-        Driver(Pin& enablePin, Pin& stepPin, Pin& directionPin, uint8_t microsteps = 1)
+        Driver(Generic::Pin& enablePin, Generic::Pin& stepPin, Generic::Pin& directionPin, uint8_t microsteps = 1)
                 : Stepper::Generic::Driver(enablePin, stepPin, directionPin, microsteps) {};
 
         bool init() override {

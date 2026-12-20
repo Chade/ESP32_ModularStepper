@@ -4,6 +4,8 @@
 #include "Generic/Helper.hpp"
 #include "Generic/Log.hpp"
 #include "Generic/Pin.hpp"
+#include "Generic/PortExpander.hpp"
+#include "Generic/MCP23017.hpp"
 #include "Generic/Driver.hpp"
 #include "Generic/Generator.hpp"
 #include "Generic/Motor.hpp"
@@ -19,6 +21,7 @@
 
 #if defined(ESP_PLATFORM) || defined(ESP32) || defined(ARDUINO_ARCH_ESP32)
 #include "ESP32/Pin.hpp"
+#include "ESP32/MCP23017.hpp"
 #include "ESP32/Driver.hpp"
 #include "ESP32/Driver_MCPWM.hpp"
 #include "ESP32/Generator.hpp"

@@ -7,9 +7,10 @@ A modular, hardware-accelerated stepper motor control library for ESP32 using MC
 Each layer depends on the layer below it via clean abstractions (`Stepper::Generic`) with hardware implementations under `Stepper::ESP32`:
 
 ```
-Pin -> Driver (MCPWM) -> Generator (UQ20x12 kinematics) -> Motor -> Axis (LinearAxis / RotaryAxis)
+Pin (native ESP32 or PortExpander / MCP23017)
+ -> Driver (MCPWM) -> Generator (UQ20x12 kinematics) -> Motor -> Axis (LinearAxis / RotaryAxis)
                                                                        ^
-Switch / Endstop / QuadratureEncoder (GPIO ISR) -----------------------+
+Switch / Endstop / QuadratureEncoder (GPIO / expander ISR) ------------+
 Homing (single / dual endstop, sync & async FreeRTOS task)
 StopController / ESP32::Event (central pause / resume / fastStop / emergencyStop + latch)
 Assembly (MotorAssembly, LinearAxisAssembly, RotaryAxisAssembly, QuadratureEncoderAssembly)

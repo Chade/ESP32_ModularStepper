@@ -14,6 +14,7 @@
 #include "Generic/Motor.hpp"
 #include "Generic/StopController.hpp"
 #include "StepperDriver_Mock.hpp"
+#include "StepperMCP23017_Mock.hpp"
 #include "StepperSwitch_Mock.hpp"
 #include "StepperEndstop_Mock.hpp"
 #include "StepperQuadratureEncoder_Mock.hpp"
@@ -435,6 +436,219 @@ void testQuadratureEncoder() {
         bool unregOk = (pressCount == 1);
         printTestResult("QuadratureEncoder forwards Switch button state and callbacks",
                         pressedOk && releasedOk && unregOk);
+    }
+}
+
+void testPortExpanderAndMCP23017() {
+    std::cout << "\n=== Testing PortExpander & MCP23017 ===" << std::endl;
+
+    // 1. Address validation and initial register state
+    {
+        Stepper::Mock::MCP23017 badLow(0x1F);
+        Stepper::Mock::MCP23017 badHigh(0x28);
+        Stepper::Mock::MCP23017 goodMin(0x20);
+        Stepper::Mock::MCP23017 goodMax(0x27);
+        bool addrOk = !badLow.init() && !badHigh.init() && goodMin.init() && goodMax.init();
+        bool regInitOk = (goodMin.getReg(Stepper::Generic::MCP23017::REG_IODIRA) == 0xFF) &&
+                         (goodMin.getReg(Stepper::Generic::MCP23017::REG_IODIRB) == 0xFF) &&
+                         (goodMin.getReg(Stepper::Generic::MCP23017::REG_GPPUA) == 0x00) &&
+                         (goodMin.getReg(Stepper::Generic::MCP23017::REG_GPPUB) == 0x00) &&
+                         (goodMin.getReg(Stepper::Generic::MCP23017::REG_GPINTENA) == 0x00) &&
+                         (goodMin.getReg(Stepper::Generic::MCP23017::REG_GPINTENB) == 0x00) &&
+                         (goodMin.getReg(Stepper::Generic::MCP23017::REG_OLATA) == 0x00) &&
+                         (goodMin.getReg(Stepper::Generic::MCP23017::REG_OLATB) == 0x00) &&
+                         ((goodMin.getReg(Stepper::Generic::MCP23017::REG_IOCONA) &
+                           (Stepper::Generic::MCP23017::IOCON_MIRROR | Stepper::Generic::MCP23017::IOCON_ODR)) ==
+                          (Stepper::Generic::MCP23017::IOCON_MIRROR | Stepper::Generic::MCP23017::IOCON_ODR));
+        printTestResult("MCP23017 address validation and initial registers", addrOk && regInitOk);
+    }
+
+    // 2. PortExpanderPin via Generic::Pin& on Port A & Port B, active-high/low, pull modes
+    {
+        Stepper::Mock::MCP23017 mcp(0x20);
+        mcp.init();
+
+        auto pinA0 = mcp.createPin(Stepper::Generic::MCP23017::GPA0, false,
+                                   Stepper::Generic::Pin::IoMode::Output,
+                                   Stepper::Generic::Pin::PullMode::Floating);
+        auto pinB7 = mcp.createPin(Stepper::Generic::MCP23017::GPB7, true,
+                                   Stepper::Generic::Pin::IoMode::Input,
+                                   Stepper::Generic::Pin::PullMode::PullUp);
+
+        Stepper::Generic::Pin& refA0 = *pinA0;
+        Stepper::Generic::Pin& refB7 = *pinB7;
+
+        bool nativeOk = !refA0.isNative() && !refB7.isNative() && refA0.supportsInterrupt();
+        refA0.enable();
+        bool outHighOk = refA0.getLevel() && refA0.isEnabled() && !refA0.isDisabled();
+        bool toggledLow = !refA0.toggle() && !refA0.getLevel() && refA0.isDisabled();
+        refA0.disable();
+        bool outLowOk = !refA0.getLevel();
+
+        // Active-low input on GPB7
+        mcp.simulateExternalPinLevel(Stepper::Generic::MCP23017::GPB7, true);
+        bool inReleasedOk = refB7.getLevel() && refB7.isDisabled();
+        mcp.simulateExternalPinLevel(Stepper::Generic::MCP23017::GPB7, false);
+        bool inPressedOk = !refB7.getLevel() && refB7.isEnabled();
+
+        // PullUp sets GPPU bit; PullDown is unsupported and falls back to Floating
+        bool pullUpBitOk = (mcp.getReg(Stepper::Generic::MCP23017::REG_GPPUB) & 0x80) != 0;
+        refB7.setPullMode(Stepper::Generic::Pin::PullMode::PullDown);
+        bool pullDownFallbackOk = (refB7.getPullMode() == Stepper::Generic::Pin::PullMode::Floating) &&
+                                  ((mcp.getReg(Stepper::Generic::MCP23017::REG_GPPUB) & 0x80) == 0);
+
+        printTestResult("PortExpanderPin works through Generic::Pin on Port A and B",
+                        nativeOk && outHighOk && toggledLow && outLowOk &&
+                        inReleasedOk && inPressedOk && pullUpBitOk && pullDownFallbackOk);
+    }
+
+    // 3. Bulk writePort / readPort across both ports
+    {
+        Stepper::Mock::MCP23017 mcp(0x21);
+        mcp.init();
+
+        for (uint8_t p = 0; p < 16; ++p) {
+            if (p == 0 || p == 1 || p == 8 || p == 15) {
+                mcp.setPinIoMode(p, Stepper::Generic::Pin::IoMode::Output);
+            }
+        }
+        bool wrote = mcp.writePort(0x8103, 0x8001);
+        mcp.simulateExternalPinLevel(2, true);
+        mcp.simulateExternalPinLevel(10, true);
+        uint16_t val = 0;
+        bool readOk = mcp.readPort(val);
+        printTestResult("MCP23017 bulk writePort/readPort spans Port A and B",
+                        wrote && readOk && val == 0x8405);
+    }
+
+    // 4. Pin interrupts: Rising, Falling, AnyEdge, bounce capture, disable/detach, re-entrancy
+    {
+        struct IntLog {
+            int count {0};
+            bool lastLevel {false};
+            bool sawFromIsr {false};
+            Stepper::Generic::Pin* readPin {nullptr};
+            Stepper::Generic::Pin* writePin {nullptr};
+            bool reentrantReadVal {false};
+        };
+
+        Stepper::Mock::MCP23017 mcp(0x22);
+        mcp.init();
+
+        auto pinOut = mcp.createPin(Stepper::Generic::MCP23017::GPA7, false,
+                                    Stepper::Generic::Pin::IoMode::Output);
+        auto pinRise = mcp.createPin(Stepper::Generic::MCP23017::GPA0, false,
+                                     Stepper::Generic::Pin::IoMode::Input,
+                                     Stepper::Generic::Pin::PullMode::PullUp);
+        auto pinFall = mcp.createPin(Stepper::Generic::MCP23017::GPB0, false,
+                                     Stepper::Generic::Pin::IoMode::Input,
+                                     Stepper::Generic::Pin::PullMode::PullUp);
+        auto pinAny = mcp.createPin(Stepper::Generic::MCP23017::GPB1, false,
+                                    Stepper::Generic::Pin::IoMode::Input,
+                                    Stepper::Generic::Pin::PullMode::PullUp);
+
+        IntLog logRise, logFall, logAny;
+        logAny.readPin = pinAny.get();
+        logAny.writePin = pinOut.get();
+
+        auto cb = [](bool level, bool fromIsr, void* ctx) {
+            auto* log = static_cast<IntLog*>(ctx);
+            log->count++;
+            log->lastLevel = level;
+            log->sawFromIsr = log->sawFromIsr || fromIsr;
+            if (log->readPin != nullptr && log->writePin != nullptr) {
+                log->reentrantReadVal = log->readPin->getLevel();
+                log->writePin->setLevel(level);
+            }
+        };
+
+        bool attached = pinRise->attachInterrupt(Stepper::Generic::Pin::InterruptMode::Rising, cb, &logRise) &&
+                        pinFall->attachInterrupt(Stepper::Generic::Pin::InterruptMode::Falling, cb, &logFall) &&
+                        pinAny->attachInterrupt(Stepper::Generic::Pin::InterruptMode::AnyEdge, cb, &logAny);
+
+        // Disabled by default after attachInterrupt
+        mcp.simulateExternalPinLevel(0, true);
+        mcp.handleInterrupt();
+        bool defaultDisabledOk = (logRise.count == 0);
+
+        bool enabled = pinRise->enableInterrupt() &&
+                       pinFall->enableInterrupt() &&
+                       pinAny->enableInterrupt();
+
+        // Rising edge on GPA0 triggers logRise; falling edge is filtered out
+        mcp.simulateExternalPinLevel(0, false);
+        mcp.handleInterrupt();
+        int riseAfterFall = logRise.count;
+        mcp.simulateExternalPinLevel(0, true);
+        mcp.handleInterrupt();
+        bool riseOk = (riseAfterFall == 0 && logRise.count == 1 && logRise.lastLevel && !logRise.sawFromIsr);
+
+        // Falling edge on GPB0 triggers logFall; rising edge is filtered out
+        mcp.simulateExternalPinLevel(8, true);
+        mcp.handleInterrupt();
+        int fallAfterRise = logFall.count;
+        mcp.simulateExternalPinLevel(8, false);
+        mcp.handleInterrupt();
+        bool fallOk = (fallAfterRise == 0 && logFall.count == 1 && !logFall.lastLevel && !logFall.sawFromIsr);
+
+        // Bounce on GPB1 (low->high->low before handleInterrupt): INTCAP + final GPIO both dispatched
+        mcp.simulateExternalPinLevel(9, true);
+        mcp.simulateExternalPinLevel(9, false);
+        mcp.handleInterrupt();
+        bool bounceOk = (logAny.count == 2 && !logAny.lastLevel && !pinOut->getLevel() && !logAny.reentrantReadVal && !logAny.sawFromIsr);
+
+        // Disable and detach suppress subsequent callbacks
+        pinAny->disableInterrupt();
+        mcp.simulateExternalPinLevel(9, true);
+        mcp.handleInterrupt();
+        bool disableOk = (logAny.count == 2);
+
+        pinRise->detachInterrupt();
+        mcp.simulateExternalPinLevel(0, false);
+        mcp.simulateExternalPinLevel(0, true);
+        mcp.handleInterrupt();
+        bool detachOk = (logRise.count == 1);
+
+        printTestResult("MCP23017 pin interrupts filter edges, handle bounce, and allow re-entrant I/O",
+                        attached && defaultDisabledOk && enabled && riseOk && fallOk && bounceOk && disableOk && detachOk);
+    }
+
+    // 5. Polymorphic use of PortExpanderPin with Driver, Switch, Endstop, and LinearAxis
+    {
+        Stepper::Mock::MCP23017 mcp(0x23);
+        mcp.init();
+
+        auto pinEn = mcp.createPin(Stepper::Generic::MCP23017::GPA0, false, Stepper::Generic::Pin::IoMode::Output);
+        auto pinDir = mcp.createPin(Stepper::Generic::MCP23017::GPA1, false, Stepper::Generic::Pin::IoMode::Output);
+        auto pinEndstop = mcp.createPin(Stepper::Generic::MCP23017::GPB0, true,
+                                        Stepper::Generic::Pin::IoMode::Input,
+                                        Stepper::Generic::Pin::PullMode::PullUp);
+        Stepper::Mock::Pin nativeStep(26, false, Stepper::Generic::Pin::IoMode::Output);
+
+        Stepper::Mock::Driver driver(*pinEn, nativeStep, *pinDir, 1);
+        Stepper::Mock::Generator generator(driver);
+        generator.init();
+        driver.enable();
+
+        Stepper::Generic::Motor motor(generator, 200, 1.0f);
+        Stepper::Generic::LinearAxis axis(motor, 10.0f);
+        Stepper::Mock::Endstop minEndstop(*pinEndstop);
+        axis.setEndstopMin(&minEndstop, true);
+
+        mcp.simulateExternalPinLevel(Stepper::Generic::MCP23017::GPB0, true);
+        bool dirAllowedBefore = axis.isDirectionAllowed(Stepper::Direction::Backward);
+
+        // Trigger active-low min endstop through expander
+        mcp.simulateExternalPinLevel(Stepper::Generic::MCP23017::GPB0, false);
+        bool dirBlockedAfter = !axis.isDirectionAllowed(Stepper::Direction::Backward);
+        bool dirAwayAllowed = axis.isDirectionAllowed(Stepper::Direction::Forward);
+
+        axis.run(5.0f, 10.0f, 20.0f, 20.0f);
+        bool moveOk = driver.stepLoop();
+        bool posOk = (std::fabs(axis.getPositionMm() - 5.0f) < 0.01f);
+
+        printTestResult("PortExpanderPin interoperates with Driver, Endstop, and LinearAxis",
+                        pinEn->isEnabled() && dirAllowedBefore && dirBlockedAfter && dirAwayAllowed && moveOk && posOk);
     }
 }
 
@@ -1275,6 +1489,7 @@ int main() {
     testStepperSwitch();
     testStepperEndstop();
     testQuadratureEncoder();
+    testPortExpanderAndMCP23017();
     testStepCountExactness();
     testRotaryAxisHoming();
     testDualEndstopHoming();

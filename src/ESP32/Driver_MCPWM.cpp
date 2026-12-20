@@ -112,6 +112,11 @@ namespace MCPWM {
             return true;
         }
 
+        if (!pinStep_.isNative()) {
+            LOG_ERROR("MCPWM Driver: stepPin must be a native ESP32 GPIO pin");
+            return false;
+        }
+
         if (!ESP32::Driver::init()) {
             return false;
         }

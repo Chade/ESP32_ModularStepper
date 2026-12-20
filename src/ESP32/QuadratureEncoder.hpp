@@ -38,10 +38,12 @@ protected:
 
     uint8_t IRAM_ATTR readAbStateRaw() const;
     static void IRAM_ATTR isrHandler(void* args);
+    static void expanderEdgeHandler(bool level, bool fromIsr, void* args);
     static void task(void* args);
 
     gpio_num_t gpioA_;
     gpio_num_t gpioB_;
+    bool useNativeIsr_ {false};
     portMUX_TYPE mux_ = portMUX_INITIALIZER_UNLOCKED;
 
     bool initialized_ {false};

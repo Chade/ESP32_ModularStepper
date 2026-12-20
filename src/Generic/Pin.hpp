@@ -21,6 +21,16 @@ public:
         PullDown = 2
     };
 
+    enum class InterruptMode : uint8_t {
+        Disable = 0,
+        Rising = 1,
+        Falling = 2,
+        AnyEdge = 3
+    };
+
+    // Plain function pointer so native ESP32 ISRs can invoke it safely with zero virtual calls.
+    using InterruptCallback = void (*)(bool level, bool fromIsr, void* user_ctx);
+
     Pin() = delete;
 
     explicit Pin(int8_t pin, IoMode ioMode = IoMode::Input_Output, PullMode pullMode = PullMode::Floating) {
@@ -47,6 +57,18 @@ public:
     virtual void disable() = 0;
     virtual void setLevel(bool level) = 0;
     virtual bool getLevel() const = 0;
+
+    virtual bool isNative() const { return false; }
+    virtual bool supportsInterrupt() const { return false; }
+    virtual bool attachInterrupt(InterruptMode mode, InterruptCallback callback, void* user_ctx = nullptr) {
+        (void)mode;
+        (void)callback;
+        (void)user_ctx;
+        return false;
+    }
+    virtual bool detachInterrupt() { return false; }
+    virtual bool enableInterrupt() { return false; }
+    virtual bool disableInterrupt() { return false; }
     
     bool getLevelEnabled() const {
         return enableLevel_;

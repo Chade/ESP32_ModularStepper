@@ -1,5 +1,3 @@
-#include <driver/gpio.h>
-
 #include "Switch.hpp"
 #include "../Generic/Log.hpp"
 
@@ -7,15 +5,13 @@ namespace Stepper {
 namespace ESP32 {
 
 Switch::Switch(Generic::Pin& pin)
-        : Generic::Switch(pin),
-          gpioNum_(static_cast<gpio_num_t>(pin.getPin())) {
+        : Generic::Switch(pin) {
 }
 
 Switch::~Switch() {
     if (initialized_) {
         enabled_ = false;
-        gpio_intr_disable(gpioNum_);
-        gpio_isr_handler_remove(gpioNum_);
+        pin_.detachInterrupt();
 
         if (taskHandle_ != nullptr) {
             TaskHandle_t handle = taskHandle_;
@@ -35,9 +31,14 @@ bool Switch::init() {
         return true;
     }
 
+    if (!pin_.supportsInterrupt()) {
+        LOG_ERROR("Switch: pin %u does not support interrupts", pin_.getPin());
+        return false;
+    }
+
     eventQueue_ = xQueueCreate(16, sizeof(Edge));
     if (eventQueue_ == nullptr) {
-        LOG_ERROR("Switch: failed to create event queue for GPIO %u", pin_.getPin());
+        LOG_ERROR("Switch: failed to create event queue for pin %u", pin_.getPin());
         return false;
     }
 
@@ -54,7 +55,7 @@ bool Switch::init() {
         taskHandle_ = nullptr;
         vQueueDelete(eventQueue_);
         eventQueue_ = nullptr;
-        LOG_ERROR("Switch: failed to create task for GPIO %u", pin_.getPin());
+        LOG_ERROR("Switch: failed to create task for pin %u", pin_.getPin());
         return false;
     }
 
@@ -70,37 +71,8 @@ bool Switch::init() {
         }
     };
 
-    // Install GPIO ISR service once (ESP-IDF logs an error if called again)
-    static bool isrServiceInstalled = false;
-    if (!isrServiceInstalled) {
-        esp_err_t err = gpio_install_isr_service(0);
-        if (err != ESP_OK && err != ESP_ERR_INVALID_STATE) {
-            LOG_ERROR("Switch: gpio_install_isr_service failed (%d)", static_cast<int>(err));
-            cleanupResources();
-            return false;
-        }
-        isrServiceInstalled = true;
-    }
-
-    esp_err_t err = gpio_set_intr_type(gpioNum_, GPIO_INTR_ANYEDGE);
-    if (err != ESP_OK) {
-        LOG_ERROR("Switch: gpio_set_intr_type failed for GPIO %u (%d)", pin_.getPin(), static_cast<int>(err));
-        cleanupResources();
-        return false;
-    }
-
-    err = gpio_isr_handler_add(gpioNum_, Switch::isrHandler, this);
-    if (err != ESP_OK) {
-        LOG_ERROR("Switch: gpio_isr_handler_add failed for GPIO %u (%d)", pin_.getPin(), static_cast<int>(err));
-        cleanupResources();
-        return false;
-    }
-
-    // Default to disabled until enableInterrupt() is called
-    err = gpio_intr_disable(gpioNum_);
-    if (err != ESP_OK) {
-        LOG_ERROR("Switch: gpio_intr_disable failed for GPIO %u (%d)", pin_.getPin(), static_cast<int>(err));
-        gpio_isr_handler_remove(gpioNum_);
+    if (!pin_.attachInterrupt(Generic::Pin::InterruptMode::AnyEdge, Switch::onPinEdge, this)) {
+        LOG_ERROR("Switch: failed to attach interrupt for pin %u", pin_.getPin());
         cleanupResources();
         return false;
     }
@@ -115,34 +87,35 @@ void Switch::enableInterrupt() {
         return;
     }
     if (!enabled_) {
-        esp_err_t err = gpio_intr_enable(gpioNum_);
-        if (err == ESP_OK) {
-            enabled_ = true;
-        } else {
-            LOG_ERROR("Switch: gpio_intr_enable failed for GPIO %u (%d)", pin_.getPin(), static_cast<int>(err));
+        enabled_ = true;
+        if (!pin_.enableInterrupt()) {
+            enabled_ = false;
+            LOG_ERROR("Switch: failed to enable interrupt for pin %u", pin_.getPin());
         }
     }
 }
 
 void Switch::disableInterrupt() {
     if (initialized_ && enabled_) {
-        gpio_intr_disable(gpioNum_);
+        pin_.disableInterrupt();
         enabled_ = false;
     }
 }
 
-void IRAM_ATTR Switch::isrHandler(void* args) {
+void IRAM_ATTR Switch::onPinEdge(bool level, bool fromIsr, void* args) {
     Switch* self = static_cast<Switch*>(args);
-    if (!self->enabled_) {
+    if (self == nullptr || !self->enabled_) {
         return;
     }
 
-    int level = gpio_get_level(self->gpioNum_);
-    Edge edge = (level != 0) ? Edge::Rising : Edge::Falling;
-
-    BaseType_t xHigherPriorityTaskWoken = pdFALSE;
-    xQueueSendFromISR(self->eventQueue_, &edge, &xHigherPriorityTaskWoken);
-    portYIELD_FROM_ISR(xHigherPriorityTaskWoken);
+    Edge edge = level ? Edge::Rising : Edge::Falling;
+    if (fromIsr) {
+        BaseType_t xHigherPriorityTaskWoken = pdFALSE;
+        xQueueSendFromISR(self->eventQueue_, &edge, &xHigherPriorityTaskWoken);
+        portYIELD_FROM_ISR(xHigherPriorityTaskWoken);
+    } else {
+        xQueueSend(self->eventQueue_, &edge, 0);
+    }
 }
 
 void Switch::task(void* args) {
@@ -160,8 +133,8 @@ void Switch::task(void* args) {
                 while (xQueueReceive(self->eventQueue_, &edge, debounceTicks) == pdTRUE) {
                     // Drain bouncing edges until the signal settles
                 }
-                int settledLevel = gpio_get_level(self->gpioNum_);
-                edge = (settledLevel != 0) ? Edge::Rising : Edge::Falling;
+                bool settledLevel = self->pin_.getLevel();
+                edge = settledLevel ? Edge::Rising : Edge::Falling;
             }
             self->triggerCallback(edge);
         }
